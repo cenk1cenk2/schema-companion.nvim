@@ -1,171 +1,116 @@
-local M = {
-  -- format of the identifier should be bufnr: client_id: context
-  ---@type table<number, table<number, schema_companion.Context>>
-  ctx = {},
-}
-
-local schema = require("schema-companion.schema")
+local M = { ctx = {} }
 local log = require("schema-companion.log")
+local schema = require("schema-companion.schema")
 
----
----@param bufnr number
----@return table<number, schema_companion.Context>
 function M.read_buffer_context(bufnr)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
-
-  if M.ctx[bufnr] == nil then
-    return {}
-  end
-
-  return M.ctx[bufnr]
+  return M.ctx[bufnr or vim.api.nvim_get_current_buf()] or {}
 end
 
----@param bufnr number
-function M.delete_buffer_context(bufnr)
-  if M.ctx[bufnr] then
-    M.ctx[bufnr] = nil
-    log.debug("buffer context deleted: bufnr=%d", bufnr)
-  else
-    log.debug("no context to delete for buffer: bufnr=%d", bufnr)
-  end
-end
-
----@param bufnr number
----@param client_id number
----@return schema_companion.Context | nil
 function M.read(bufnr, client_id)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
-
-  if M.ctx[bufnr] == nil then
-    return nil
-  end
-
-  return M.ctx[bufnr][client_id]
+  return M.read_buffer_context(bufnr)[client_id]
 end
 
----@param bufnr number
----@param client_id number
----@param context schema_companion.Context
----@return schema_companion.Context
 function M.write(bufnr, client_id, context)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
-
-  if M.ctx[bufnr] == nil then
-    M.ctx[bufnr] = {}
-  end
-
+  M.ctx[bufnr] = M.ctx[bufnr] or {}
   M.ctx[bufnr][client_id] = vim.tbl_extend("force", M.ctx[bufnr][client_id] or {}, context)
 
-  log.debug("updated context: bufnr=%d client_id=%d", bufnr, client_id)
-
   return M.ctx[bufnr][client_id]
 end
 
----@param bufnr number
----@param client_id number
 function M.delete(bufnr, client_id)
-  if M.ctx[bufnr] and M.ctx[bufnr][client_id] then
-    M.ctx[bufnr][client_id] = nil
-    log.debug("buffer context deleted: bufnr=%d client_id=%d", bufnr, client_id)
-  else
-    log.debug("no context to delete for buffer: bufnr=%d client_id=%d", bufnr, client_id)
-  end
-end
-
----
----@param bufnr number
----@param client_id number
----@return boolean
-function M.had_discovered(bufnr, client_id)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
-
-  if M.ctx[bufnr] == nil then
-    return false
-  elseif M.ctx[bufnr][client_id] == nil then
-    return false
-  end
-
-  return M.ctx[bufnr][client_id]._discovered or false
-end
-
----@param bufnr number
----@param client vim.lsp.Client
----@return nil
-function M.discover(bufnr, client)
-  coroutine.resume(coroutine.create(function()
-    xpcall(function()
-      if not require("schema-companion.lsp").has_store_initialized(client.id) then
-        log.debug("adapter not yet initialized: bufnr=%d client_id=%d", bufnr, client.id)
-
-        return
-      elseif M.had_discovered(bufnr, client.id) then
-        log.debug("already discovered: bufnr=%d client_id=%d", bufnr, client.id)
-
-        return M.read(bufnr, client.id)
-      end
-
-      M.write(bufnr, client.id, { _discovered = true })
-
-      local schemas = require("schema-companion.schema").match(bufnr)
-      log.debug("autodiscover settled: bufnr=%d client_id=%d schemas=%s", bufnr, client.id, schemas)
-    end, debug.traceback)
-  end))
-end
-
---- Set the schema used for a buffer.
----@param bufnr number: Buffer number
----@param client_id number
----@return schema_companion.Schema[] | nil
-function M.get_schemas(bufnr, client_id)
   local ctx = M.read(bufnr, client_id)
-
   if not ctx then
-    return nil
-  end
-
-  return ctx.schemas
-end
-
---- Set the schema used for a buffer.
----@param bufnr number: Buffer number
----@param client_id number
----@param schemas schema_companion.Schema[]
-function M.set_schemas(bufnr, client_id, schemas)
-  if not M.read(bufnr, client_id) then
-    log:error("no adapter found for the given buffer and client id yet: bufnr=%s client_id=%s", bufnr, client_id)
-
     return
   end
 
-  local ctx = M.write(bufnr, client_id, { schemas = schemas })
+  M.ctx[bufnr][client_id] = nil
+  if not next(M.ctx[bufnr]) then
+    M.ctx[bufnr] = nil
+  end
+  if ctx.adapter.release then
+    ctx.adapter:release(bufnr)
+  end
+end
 
-  ctx.adapter:on_update_schemas(bufnr, schemas)
+function M.delete_buffer_context(bufnr)
+  for client_id in pairs(M.read_buffer_context(bufnr)) do
+    M.delete(bufnr, client_id)
+  end
+end
+
+function M.get_schemas(bufnr, client_id)
+  local ctx = M.read(bufnr, client_id)
+  return ctx and ctx.schemas
+end
+
+function M.had_discovered(bufnr, client_id)
+  local ctx = M.read(bufnr, client_id)
+  return ctx and ctx._discovered or false
+end
+
+function M.discover(bufnr, client)
+  local ctx = M.read(bufnr, client.id)
+  if not ctx or ctx._discovered or ctx.discovering then
+    return
+  end
+
+  ctx.discovering = true
+  local ok, err = xpcall(schema.match_client, debug.traceback, bufnr, client.id, ctx)
+  ctx.discovering = false
+  if not ok then
+    log.error("schema discovery failed: %s", err)
+  end
+end
+
+function M.set_schemas(bufnr, client_id, schemas)
+  local ctx = M.read(bufnr, client_id)
+  if not ctx then
+    return
+  end
+
+  local adapter = ctx.adapter
+  if not schemas[1] or not schemas[1].uri then
+    if adapter.release then
+      adapter:release(bufnr)
+    elseif adapter.persistent then
+      log.warn("%s cannot remove a schema association. Select another schema or restart the client.", adapter.name)
+      return ctx.schemas
+    else
+      adapter:on_update_schemas(bufnr, schemas)
+    end
+  elseif adapter:on_update_schemas(bufnr, schemas) == false then
+    return ctx.schemas
+  end
+
+  ctx = M.write(bufnr, client_id, { schemas = schemas, _discovered = true })
+  ctx.observed = nil
+  if adapter.observe then
+    adapter:observe(bufnr, ctx)
+  end
 
   return ctx.schemas
 end
 
----@param bufnr number
----@param adapter schema_companion.Adapter
 function M.setup(bufnr, adapter)
-  local client_id = adapter:get_client().id
-  log.debug("setting up context: adapter_name=%s bufnr: %d client_id: %d", adapter.name, bufnr, client_id)
+  local client = adapter:get_client()
+  local ctx = M.write(bufnr, client.id, { adapter = adapter, schemas = schema.get_default_schemas(), _discovered = false })
 
-  local augroup = vim.api.nvim_create_augroup("schema-companion-context", { clear = false })
-
-  vim.api.nvim_create_autocmd({ "BufDelete" }, {
-    group = augroup,
-    callback = function(e)
-      M.delete_buffer_context(e.buf)
-    end,
-  })
-
-  M.write(bufnr, client_id, {
-    adapter = adapter,
-    schemas = schema.get_default_schemas(),
-    _discovered = false,
-  })
-
-  M.discover(bufnr, adapter:get_client())
+  vim.schedule(function()
+    if M.read(bufnr, client.id) == ctx then
+      M.discover(bufnr, client)
+    end
+  end)
 end
+
+vim.api.nvim_create_autocmd({ "LspDetach", "BufDelete", "BufWipeout" }, {
+  group = vim.api.nvim_create_augroup("schema-companion-context", {}),
+  callback = function(e)
+    if e.event == "LspDetach" then
+      M.delete(e.buf, e.data.client_id)
+    else
+      M.delete_buffer_context(e.buf)
+    end
+  end,
+})
 
 return M

@@ -1,47 +1,74 @@
 local M = {}
-
 local log = require("schema-companion.log")
-
 local sync_timeout = 5000
 
 ---@param client vim.lsp.Client
 ---@param method string
----@param params? any
+---@param params? table
 ---@param bufnr? number
----@return table | nil
 function M.request_sync(client, method, params, bufnr)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
-
-  local response, error = client:request_sync(method, params or {}, sync_timeout, bufnr)
-
-  if error then
-    log.error("failed lsp request: method=%s client=%s bufnr=%d error=%s", client.name, bufnr, error)
-  elseif response and response.err then
-    log.debug("failed lsp request: method=%s client=%s bufnr=%d error=%s", method, client.name, bufnr, response.err)
-  elseif response and response.result then
-    return response.result
+  local response, err = client:request_sync(method, params or {}, sync_timeout, bufnr)
+  if err or (response and response.err) then
+    log.warn("failed lsp request: method=%s client=%s error=%s", method, client.name, err or response.err)
+    return nil
   end
 
-  return nil
+  return response and type(response.result) == "table" and response.result or nil
 end
 
---- Handler for the "initialized" LSP notification.
----
----@param client_id number
----@param adapter schema_companion.Adapter
----@return nil
-function M.on_store_initialized(client_id, adapter)
-  local client = vim.lsp.get_client_by_id(client_id)
-
-  if not client then
-    error(("LSP Client is not available anymore: %d"):format(client_id))
+function M.status(client, method, params, bufnr, parse, callback)
+  if not callback then
+    local result = M.request_sync(client, method, params, bufnr)
+    return result and parse(result)
   end
 
-  require("schema-companion.adapters").write(client_id, adapter)
+  client:request(method, params, function(err, result)
+    if err then
+      log.warn("failed lsp request: method=%s client=%s error=%s", method, client.name, err)
+    elseif type(result) == "table" then
+      callback(parse(result))
+    end
+  end, bufnr)
+end
+
+function M.observe(adapter, bufnr, ctx)
+  local context = require("schema-companion.context")
+  local client = adapter:get_client()
+  local ticket = {}
+  ctx.pending = ticket
+  vim.defer_fn(function()
+    if context.read(bufnr, client.id) ~= ctx or ctx.pending ~= ticket then
+      return
+    end
+
+    adapter:match_schema_from_lsp(bufnr, function(observed)
+      if context.read(bufnr, client.id) ~= ctx or ctx.pending ~= ticket then
+        return
+      end
+      local selected = {}
+      for _, item in ipairs(ctx.schemas) do
+        if item.uri then
+          selected[item.uri] = item
+        end
+      end
+      ctx.observed = vim.tbl_map(function(item)
+        return selected[item.uri] or item
+      end, observed)
+    end)
+  end, 500)
+end
+
+function M.on_store_initialized(client_id, adapter)
+  local client = vim.lsp.get_client_by_id(client_id)
+  if not client then
+    return
+  end
+
+  if adapter then
+    require("schema-companion.adapters").write(client_id, adapter)
+  end
 
   for bufnr in pairs(client.attached_buffers) do
-    log.debug("running autodiscover: client_id=%s bufnr=%d", client_id, bufnr)
-
     require("schema-companion.context").discover(bufnr, client)
   end
 end

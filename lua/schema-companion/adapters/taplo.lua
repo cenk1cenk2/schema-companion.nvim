@@ -1,91 +1,49 @@
----@class schema_companion.Adapter
-local M = {}
+local M = { name = "taplo", persistent = true }
+local lsp = require("schema-companion.lsp")
 
-M.name = "taplo"
+local function parse_schema(schema)
+  local meta = type(schema.meta) == "table" and schema.meta or {}
 
-local log = require("schema-companion.log")
-local utils = require("schema-companion.utils")
-
----@param schemas table
----@return schema_companion.EnrichedSchema[]
-local function parse_schemas(schemas)
-  return vim.tbl_map(function(schema)
-    return {
-      name = schema.meta.name,
-      uri = schema.url,
-      description = schema.description,
-      source = schema.meta.source,
-    }
-  end, schemas)
-end
-
-function M:on_setup_client(config)
-  return vim.tbl_deep_extend(
-    "force",
-    {},
-    config,
-    ---@type vim.lsp.ClientConfig
-    {
-      on_attach = utils.add_hook_after(config.on_attach, function(client, bufnr)
-        self:set_client(client)
-
-        require("schema-companion.context").setup(bufnr, self)
-
-        require("schema-companion.lsp").on_store_initialized(client.id, self)
-      end),
-    }
-  )
+  return { uri = schema.url, name = meta.name, description = meta.description or schema.description, source = meta.source }
 end
 
 function M:on_update_schemas(bufnr, schemas)
-  local client = self:get_client()
-  local bufuri = vim.uri.from_buf(bufnr)
+  local uri = vim.uri.from_buf(bufnr)
 
-  local override = vim.tbl_map(function(schema)
-    return {
-      ["document_uri"] = bufuri,
-      ["schema_uri"] = schema.uri,
-      ["rule"] = {
-        url = bufuri,
-      },
-    }
-  end, schemas)
-
-  log.debug("set new override: file=%s schemas=%s adapter=%s", bufuri, override, M.name)
-
-  ---@diagnostic disable-next-line: param-type-mismatch
-  client:notify("taplo/associateSchema", { override })
-
-  log.debug("notified client of configuration changes: file=%s adapter=%s client_id=%d schemas=%s", bufuri, M.name, client.id, override)
+  return self:get_client():notify("taplo/associateSchema", { documentUri = uri, schemaUri = schemas[1].uri, rule = { url = uri } })
 end
 
 function M:get_schemas_from_lsp(bufnr)
-  local client = self:get_client()
-  local bufuri = vim.uri.from_buf(bufnr)
+  local response = lsp.request_sync(self:get_client(), "taplo/listSchemas", { documentUri = vim.uri.from_buf(bufnr) }, bufnr)
 
-  local schemas = require("schema-companion.lsp").request_sync(client, "taplo/listSchemas", { ["documentUri"] = bufuri }) or {}
-  schemas = schemas.schemas
-
-  schemas = parse_schemas(schemas)
-
-  log.debug("get schemas from lsp: adapter_name=%s client_id=%d #schemas=%d", self.name, client.id, #schemas)
-
-  return schemas
+  return vim.tbl_map(parse_schema, response and response.schemas or {})
 end
 
-function M:match_schema_from_lsp(bufnr)
-  local client = self:get_client()
-
-  local schemas = require("schema-companion.lsp").request_sync(client, "taplo/associatedSchema", { ["documentUri"] = vim.uri.from_buf(bufnr) }, bufnr) or {}
-
-  schemas = { schemas.schema }
-  schemas = parse_schemas(schemas)
-
-  log.debug("match schemas from lsp: adapter_name=%s client_id=%d #schemas=%d", self.name, client.id, #schemas)
-
-  return schemas
+function M:match_schema_from_lsp(bufnr, callback)
+  return lsp.status(self:get_client(), "taplo/associatedSchema", { documentUri = vim.uri.from_buf(bufnr) }, bufnr, function(response)
+    return type(response.schema) == "table" and { parse_schema(response.schema) } or {}
+  end, callback)
 end
 
+function M:on_setup_client(config)
+  local result = require("schema-companion.adapters.metatable").on_setup_client(self, config)
+  local method = "taplo/didChangeSchemaAssociation"
+  result.handlers = vim.tbl_extend("force", config.handlers or {}, {
+    [method] = require("schema-companion.utils").add_hook_after(vim.tbl_get(config, "handlers", method), function(_, params, req)
+      if params and params.documentUri then
+        local buf = vim.fn.bufnr(vim.uri.to_fname(params.documentUri))
+        local ctx = require("schema-companion.context").read(buf, req.client_id)
+        if ctx then
+          ctx.adapter:observe(buf, ctx)
+        end
+      end
+    end),
+  })
+
+  return result
+end
+
+M.observe = lsp.observe
 M.setup = require("schema-companion.adapters.metatable").new(M)
 
 return M

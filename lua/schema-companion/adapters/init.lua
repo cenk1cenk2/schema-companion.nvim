@@ -5,6 +5,7 @@ local M = {
   helmls = require("schema-companion.adapters.helmls"),
   yamlls = require("schema-companion.adapters.yamlls"),
   jsonls = require("schema-companion.adapters.jsonls"),
+  lemminx = require("schema-companion.adapters.lemminx"),
   taplo = require("schema-companion.adapters.taplo"),
   tombi = require("schema-companion.adapters.tombi"),
 }

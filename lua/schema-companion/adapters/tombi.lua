@@ -1,88 +1,36 @@
----@class schema_companion.Adapter
-local M = {}
+local M = { name = "tombi", persistent = true }
+local lsp = require("schema-companion.lsp")
 
-M.name = "tombi"
-
-local log = require("schema-companion.log")
-local utils = require("schema-companion.utils")
-
----@param schemas table
----@return schema_companion.EnrichedSchema[]
-local function parse_schemas(schemas)
-  return vim.tbl_map(function(schema)
-    return {
-      name = schema.title,
-      uri = schema.uri,
-      description = schema.description,
-      source = schema.catalogUri,
-    }
-  end, schemas)
-end
-
-function M:on_setup_client(config)
-  return vim.tbl_deep_extend(
-    "force",
-    {},
-    config,
-    ---@type vim.lsp.ClientConfig
-    {
-      on_attach = utils.add_hook_after(config.on_attach, function(client, bufnr)
-        self:set_client(client)
-
-        require("schema-companion.context").setup(bufnr, self)
-
-        require("schema-companion.lsp").on_store_initialized(client.id, self)
-      end),
-    }
-  )
+local function parse_schema(schema)
+  return { name = schema.title, uri = schema.uri, description = schema.description, source = schema.catalogUri }
 end
 
 function M:on_update_schemas(bufnr, schemas)
-  local client = self:get_client()
-  local bufuri = vim.uri.from_buf(bufnr)
-
-  for _, schema in ipairs(schemas) do
-    local params = {
-      uri = schema.uri,
-      fileMatch = { bufuri },
-      force = true,
-    }
-
-    log.debug("set new override: file=%s schema=%s adapter=%s", bufuri, params, M.name)
-
-    ---@diagnostic disable-next-line: param-type-mismatch
-    client:notify("tombi/associateSchema", params)
+  local path = vim.api.nvim_buf_get_name(bufnr)
+  local uri = schemas[1].uri
+  if self.overrides[path] == uri then
+    return
   end
 
-  log.debug("notified client of configuration changes: file=%s adapter=%s client_id=%d #schemas=%d", bufuri, M.name, client.id, #schemas)
-end
-
-function M:get_schemas_from_lsp()
-  local client = self:get_client()
-
-  local response = require("schema-companion.lsp").request_sync(client, "tombi/listSchemas", {}) or {}
-  local schemas = parse_schemas(response.schemas or {})
-
-  log.debug("get schemas from lsp: adapter_name=%s client_id=%d #schemas=%d", self.name, client.id, #schemas)
-
-  return schemas
-end
-
-function M:match_schema_from_lsp(bufnr)
-  local client = self:get_client()
-
-  local response = require("schema-companion.lsp").request_sync(client, "tombi/getStatus", { uri = vim.uri.from_buf(bufnr) }, bufnr) or {}
-
-  local schemas = {}
-  if response.schema then
-    schemas = parse_schemas({ response.schema })
+  if not self:get_client():notify("tombi/associateSchema", { uri = uri, fileMatch = { path }, force = true }) then
+    return false
   end
-
-  log.debug("match schemas from lsp: adapter_name=%s client_id=%d #schemas=%d", self.name, client.id, #schemas)
-
-  return schemas
+  self.overrides[path] = uri
 end
 
+function M:get_schemas_from_lsp(bufnr)
+  local response = lsp.request_sync(self:get_client(), "tombi/listSchemas", {}, bufnr)
+
+  return vim.tbl_map(parse_schema, response and response.schemas or {})
+end
+
+function M:match_schema_from_lsp(bufnr, callback)
+  return lsp.status(self:get_client(), "tombi/getStatus", { uri = vim.uri.from_buf(bufnr) }, bufnr, function(response)
+    return type(response.schema) == "table" and { parse_schema(response.schema) } or {}
+  end, callback)
+end
+
+M.observe = lsp.observe
 M.setup = require("schema-companion.adapters.metatable").new(M)
 
 return M
