@@ -39,6 +39,10 @@ function M.set_schemas(schemas)
   end
 end
 
+---@param bufnr number
+---@param client_id number
+---@param ctx schema_companion.Context
+---@return schema_companion.Schema[]
 function M.match_client(bufnr, client_id, ctx)
   local context = require("schema-companion.context")
   local matches, observed = {}, {}
@@ -67,9 +71,10 @@ function M.match_client(bufnr, client_id, ctx)
   if ctx.adapter.release and ctx.adapter.overrides and ctx.adapter.overrides[bufnr] then
     return context.set_schemas(bufnr, client_id, {})
   end
-  if ctx.adapter.persistent and #observed == 0 and not vim.list_contains(ctx.adapter:get_sources(), lsp_source) then
+  if ctx.adapter.persistent and ctx.schemas[1] and ctx.schemas[1].uri and not vim.list_contains(ctx.adapter:get_sources(), lsp_source) then
     return ctx.schemas
   end
+  ctx.pending = nil
   ctx.schemas = observed
   ctx.observed = nil
   ctx._discovered = true
@@ -88,7 +93,7 @@ function M.match(bufnr)
 
   local all = {}
   for client_id, ctx in pairs(ctxs) do
-    vim.list_extend(all, M.match_client(bufnr, client_id, ctx))
+    vim.list_extend(all, M.enrich_schemas(M.match_client(bufnr, client_id, ctx)))
   end
 
   return all
@@ -132,12 +137,15 @@ end
 
 ---
 ---@param schemas schema_companion.Schema[]
----@param bufnr number
----@param client_id number
+---@param bufnr? number
+---@param client_id? number
 ---@return schema_companion.EnrichedSchema[]
 function M.enrich_schemas(schemas, bufnr, client_id)
   return vim.tbl_map(function(schema)
-    return vim.tbl_extend("force", schema, { client_id = client_id, bufnr = bufnr })
+    local item = vim.tbl_extend("force", schema, { client_id = client_id, bufnr = bufnr })
+    item._document, item._count = nil, nil
+
+    return item
   end, schemas)
 end
 

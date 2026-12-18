@@ -7,6 +7,7 @@ local M = {
   release = yaml.release,
 }
 
+---@return schema_companion.Schema[]
 function M:get_schemas_from_lsp()
   local configured = vim.tbl_get(self:get_client().settings, "helm-ls", "yamlls", "config", "schemas") or {}
   local schemas = {}

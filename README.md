@@ -83,6 +83,8 @@ return require("schema-companion").setup_client(
 
 ##### Helm Language Server
 
+Helm buffers diagnostics by default. Set `showDiagnosticsDirectly` to see changes immediately when switching schemas, even when the number of errors stays the same.
+
 ```lua
 -- your LSP file: ./after/lsp/helm_ls.lua
 return require("schema-companion").setup_client(
@@ -93,7 +95,7 @@ return require("schema-companion").setup_client(
     },
   }),
   {
-    --- your language server configuration
+    settings = { ["helm-ls"] = { yamlls = { showDiagnosticsDirectly = true } } },
   }
 )
 ```
@@ -130,7 +132,7 @@ return companion.setup_client(companion.adapters.lemminx.setup({
 }))
 ```
 
-LemMinX lists configured `xml.fileAssociations` entries. Selecting an XSD puts an exact file rule before configured globs. A grammar declared in the XML can take precedence. The statusline shows the selection, not a server-confirmed grammar. Helm also reports selections and lists configured schemas from `helm-ls.yamlls.config.schemas`.
+LemMinX lists configured `xml.fileAssociations` entries. Selecting an XSD puts an exact file rule before configured globs. For validation, this can override `xsi:noNamespaceSchemaLocation`. The statusline shows the selection, not a server-confirmed grammar. Helm also reports selections and lists configured schemas from `helm-ls.yamlls.config.schemas`.
 
 ##### Taplo
 

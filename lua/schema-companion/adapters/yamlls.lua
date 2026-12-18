@@ -1,8 +1,16 @@
 local yaml = require("schema-companion.adapters.yaml")
 local lsp = require("schema-companion.lsp")
 local utils = require("schema-companion.utils")
-local M = { name = "yamlls", settings_path = { "yaml" }, on_update_schemas = yaml.on_update_schemas, release = yaml.release, observe = lsp.observe }
+local M = {
+  name = "yamlls",
+  settings_path = { "yaml" },
+  on_update_schemas = yaml.on_update_schemas,
+  release = yaml.release,
+  observe = lsp.observe,
+}
 
+---@param config vim.lsp.ClientConfig
+---@return vim.lsp.ClientConfig
 function M:on_setup_client(config)
   local result = yaml.on_setup_client(self, config)
   result.on_init = utils.add_hook_after(config.on_init, function(client)
@@ -33,10 +41,15 @@ local function parse(result, override)
   return schemas
 end
 
+---@param bufnr number
+---@return schema_companion.Schema[]
 function M:get_schemas_from_lsp(bufnr)
   return parse(lsp.request_sync(self:get_client(), "yaml/get/all/jsonSchemas", { vim.uri.from_buf(bufnr) }, bufnr) or {})
 end
 
+---@param bufnr number
+---@param callback? fun(schemas: schema_companion.Schema[])
+---@return schema_companion.Schema[]?
 function M:match_schema_from_lsp(bufnr, callback)
   return lsp.status(self:get_client(), "yaml/get/jsonSchema", { vim.uri.from_buf(bufnr) }, bufnr, function(result)
     return parse(result, self.overrides[bufnr])

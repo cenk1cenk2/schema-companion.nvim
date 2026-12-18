@@ -55,6 +55,38 @@ end
 
 local a, b = "file:///a.json", "file:///b.json"
 
+T["static schemas preserve server keywords and workspace-relative paths"] = function()
+  local source = companion.sources.schemas.setup({ { uri = "kubernetes" }, { uri = "./schemas/app.json" }, { uri = "/a.json" } })
+  local buf = attach(companion.setup_client(companion.adapters.yamlls.setup({ sources = { source } })), 11, "app.yaml")
+  eq(
+    vim.tbl_map(function(item)
+      return item.uri
+    end, companion.get_schemas(buf)),
+    { "kubernetes", "./schemas/app.json", a }
+  )
+end
+
+T["a late YAML store refreshes an empty match without forcing a schema"] = function()
+  local config = companion.setup_client(companion.adapters.yamlls.setup())
+  local buf, client = attach(config, 12, "late.yaml")
+  client.request_sync = function()
+    return { result = {} }
+  end
+  eq(companion.match(buf), {})
+  client.request = function(_, _, _, callback)
+    callback(nil, { { uri = a } })
+  end
+  config.handlers["yaml/schema/store/initialized"](nil, {}, { client_id = 12 })
+  eq(
+    vim.wait(1000, function()
+      return companion.get_current_schemas(buf) ~= nil
+    end),
+    true
+  )
+  eq(companion.get_matching_schemas(buf)[1].uri, a)
+  eq(client.settings, {})
+end
+
 T["a pending picker retains its original buffer and client across attaches"] = function()
   local source = companion.sources.schemas.setup({ { uri = a } })
   local config = companion.setup_client(companion.adapters.jsonls.setup({ sources = { source } }))
@@ -90,6 +122,15 @@ T["YAML preserves configured globs and sibling files when switching and resettin
   eq(client.settings.yaml.schemas, { [a] = "*.user.yaml" })
 end
 
+T["Helm keeps the default template association and quotes literal filenames"] = function()
+  local config = companion.setup_client(companion.adapters.helmls.setup())
+  local buf, client = attach(config, 13, "templates/app(copy)*.yaml")
+  pick(buf, 13, a)
+  local schemas = client.settings["helm-ls"].yamlls.config.schemas
+  eq(schemas.kubernetes, "templates/**")
+  eq(schemas[a], vim.uri.from_fname(vim.fn.getcwd()) .. "/templates/app\\(copy\\)\\*.yaml")
+end
+
 T["TOML servers receive their own document identifiers"] = function()
   local buf, client = attach(companion.setup_client(companion.adapters.taplo.setup({ sources = {} })), 5, "one.toml")
   pick(buf, 5, a)
@@ -115,11 +156,12 @@ end
 T["LemMinX restores configured rules after an exact override"] = function()
   local config = companion.setup_client(companion.adapters.lemminx.setup())
   local settings = { xml = { catalogs = { "catalog.xml" }, fileAssociations = { { pattern = "*.xml", systemId = "base.xsd" } } } }
-  local buf, client = attach(config, 8, "one/data.xml", vim.deepcopy(settings))
-  attach(config, 8, "two/data.xml")
+  local buf, client = attach(config, 8, "one/data[1].xml", vim.deepcopy(settings))
+  attach(config, 8, "two/data[1].xml")
   pick(buf, 8, "file:///local.xsd")
   local rules = client["workspace/didChangeConfiguration"].settings.xml.fileAssociations
-  eq(rules[1], { pattern = vim.api.nvim_buf_get_name(buf), systemId = "file:///local.xsd" })
+  eq(client.settings.xml.fileAssociations, rules)
+  eq(rules[1], { pattern = vim.fn.getcwd() .. "/one/data\\[1\\].xml", systemId = "file:///local.xsd" })
   eq(rules[2], settings.xml.fileAssociations[1])
   pick(buf, 8, nil)
   eq(client["workspace/didChangeConfiguration"].settings, settings)
@@ -157,6 +199,16 @@ T["document gaps and repeated kinds keep their positions until a manual pick"] =
   local wrapper = next(client.settings.yaml.schemas)
   local sequence = vim.json.decode(vim.fn.readfile(vim.uri.to_fname(wrapper))[1]).schemaSequence
   eq(sequence, { { ["$ref"] = a }, vim.empty_dict(), vim.empty_dict(), vim.empty_dict(), { ["$ref"] = b }, { ["$ref"] = a } })
+  table.insert(sources, {
+    match = function()
+      return { { uri = "file:///common.json" } }
+    end,
+  })
+  companion.match(buf)
+  local combined = next(client.settings.yaml.schemas)
+  local mixed = vim.json.decode(vim.fn.readfile(vim.uri.to_fname(combined))[1]).schemaSequence
+  eq(mixed[2], { ["$ref"] = "file:///common.json" })
+  eq(mixed[5].allOf, { { ["$ref"] = b }, { ["$ref"] = "file:///common.json" } })
   companion.set_schemas({ companion.get_matching_schemas(buf)[1] })
   eq(client.settings.yaml.schemas, { [a] = vim.uri.from_buf(buf) })
 end

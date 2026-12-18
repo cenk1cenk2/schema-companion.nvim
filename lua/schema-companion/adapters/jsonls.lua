@@ -1,6 +1,9 @@
 local M = { name = "jsonls" }
 local lsp = require("schema-companion.lsp")
 
+---@param bufnr number
+---@param schemas schema_companion.Schema[]
+---@return boolean
 function M:on_update_schemas(bufnr, schemas)
   local entries = {}
   -- The JSON service compares globs to decoded URIs, keeping query and fragment delimiters encoded.
@@ -17,12 +20,14 @@ function M:on_update_schemas(bufnr, schemas)
   return self:get_client():notify("json/schemaAssociations", { vim.iter(vim.tbl_values(self.overrides)):flatten():totable() })
 end
 
+---@param bufnr number
 function M:release(bufnr)
   if self.overrides[bufnr] then
     self:on_update_schemas(bufnr, {})
   end
 end
 
+---@return schema_companion.Schema[]
 function M:get_schemas_from_lsp()
   local schemas = {}
   for _, schema in ipairs(vim.tbl_get(self:get_client().settings, "json", "schemas") or {}) do
@@ -34,6 +39,9 @@ function M:get_schemas_from_lsp()
   return schemas
 end
 
+---@param bufnr number
+---@param callback? fun(schemas: schema_companion.Schema[])
+---@return schema_companion.Schema[]?
 function M:match_schema_from_lsp(bufnr, callback)
   local configured = {}
   for _, schema in ipairs(self:get_schemas_from_lsp()) do

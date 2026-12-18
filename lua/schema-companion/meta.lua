@@ -7,6 +7,8 @@ error("Can not source metafile.")
 ---@field uri? string
 ---@field description? string
 ---@field source? string
+---@field _document? integer
+---@field _count? integer
 
 ---@class schema_companion.EnrichedSchema: schema_companion.Schema
 ---@field bufnr? number
@@ -38,7 +40,7 @@ error("Can not source metafile.")
 ---@field release? fun(self: schema_companion.Adapter, bufnr: number)
 ---@field observe? fun(self: schema_companion.Adapter, bufnr: number, ctx: schema_companion.Context)
 ---@field persistent? boolean
----@field overrides table
+---@field overrides? table
 ---@field on_setup_client schema_companion.AdapterOnSetupClientFn
 ---@field on_update_schemas schema_companion.AdapterOnUpdateSchemaFn
 ---@field get_sources schema_companion.AdapterGetSourcesFn
@@ -61,6 +63,7 @@ error("Can not source metafile.")
 ---@field observed? schema_companion.Schema[]
 ---@field pending? table
 ---@field discovering? boolean
+---@field store_ready? boolean
 ---@field _discovered boolean
 
 ---@alias schema_companion.HealthFn fun()
