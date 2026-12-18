@@ -1,7 +1,8 @@
 local M = {}
 
-local curl = require("plenary.curl")
 local log = require("schema-companion.log")
+
+local request_timeout = 10000
 
 --- Ensures the URI exists and returns the value accordingly.
 ---@param uri string
@@ -9,10 +10,14 @@ local log = require("schema-companion.log")
 ---@return schema_companion.Schema | nil
 function M.ensure_and_return(uri, schema)
   log.debug("ensuring schema exists: uri=%s", uri)
-  local result = curl.head(uri)
+  local task = vim.async.run(function()
+    return vim.async.await(4, vim.net.request, "HEAD", uri, {})
+  end)
+  local ok, err, response = task:pwait(request_timeout)
 
-  if result.status ~= 200 then
-    log.debug("schema does not exist on remote: uri=%s", uri)
+  if not ok or err or response.status ~= 200 then
+    task:close()
+    log.debug("schema does not exist on remote: uri=%s error=%s", uri, err)
 
     return nil
   end

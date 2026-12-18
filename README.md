@@ -15,12 +15,13 @@
 
 ## Installation
 
+Requires Neovim 0.13 or newer and `curl` on the `PATH`. The plugin has no plugin dependencies; matchers check whether a schema exists with the built-in `vim.net.request`.
+
 ### lazy.nvim
 
 ```lua
 return {
   "cenk1cenk2/schema-companion.nvim",
-  dependencies = { "nvim-lua/plenary.nvim" },
   opts = {},
 }
 ```
