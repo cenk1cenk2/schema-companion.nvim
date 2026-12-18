@@ -27,6 +27,33 @@ function M.get_default_schemas()
   return { M.get_default_schema() }
 end
 
+--- Returns a schema URI that accepts any of the given schemas, so each document of a multi-document file can match its own schema.
+---@param schemas schema_companion.Schema[]
+---@return string
+function M.combine(schemas)
+  if #schemas == 1 then
+    return schemas[1].uri
+  end
+
+  local uris = vim.tbl_map(function(schema)
+    return schema.uri
+  end, schemas)
+  local path = vim.fs.joinpath(vim.fn.stdpath("cache"), "schema-companion", ("%s.json"):format(vim.fn.sha256(table.concat(uris, "\n"))))
+
+  if not vim.uv.fs_stat(path) then
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    vim.fn.writefile({
+      vim.json.encode({
+        anyOf = vim.tbl_map(function(uri)
+          return { ["$ref"] = uri }
+        end, uris),
+      }),
+    }, path)
+  end
+
+  return vim.uri.from_fname(path)
+end
+
 ---@param schemas schema_companion.EnrichedSchema[]
 function M.set_schemas(schemas)
   for _, schema in ipairs(schemas) do

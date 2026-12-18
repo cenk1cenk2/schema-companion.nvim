@@ -9,6 +9,7 @@
 
 - Works and intended to work with multiple language servers. Adapter based system, where you can define different configurations per language server.
 - Can match multiple schemas at the same time, where the user can narrow down between the candidates.
+  - For YAML language servers, multiple matched schemas are combined so that each document in a multi-document file validates against the schema it matches.
 - Supports arbitrary matchers to detect schema based on content.
   - Kubernetes resources can be matched utilizing the repository [yannh/kubernetes-json-schema](https://github.com/yannh/kubernetes-json-schema). ![kubernetes](./media/kubernetes.png)
   - Kubernetes CRD definitions can be matched utilizing the repository [datreeio/CRDs-catalog](https://github.com/datreeio/crds-catalog). ![kubernetes-crd](./media/kubernetes-crd.png)

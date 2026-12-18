@@ -63,10 +63,11 @@ function M:on_update_schemas(bufnr, schemas)
     end
   end
 
-  for _, schema in ipairs(schemas) do
-    override[schema.uri] = bufuri
+  if #schemas > 0 then
+    local uri = require("schema-companion.schema").combine(schemas)
+    override[uri] = bufuri
 
-    log.debug("set new override: file=%s schema=%s adapter=%s", bufuri, schema.uri, M.name)
+    log.debug("set new override: file=%s schema=%s adapter=%s", bufuri, uri, M.name)
   end
 
   client.settings = vim.tbl_deep_extend("force", client.settings, { yaml = { schemas = override } })
