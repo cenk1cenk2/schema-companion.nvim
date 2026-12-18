@@ -1,102 +1,61 @@
----@class schema_companion.Adapter
-local M = {}
+local M = { name = "jsonls" }
+local lsp = require("schema-companion.lsp")
 
-M.name = "jsonls"
-
-local log = require("schema-companion.log")
-local utils = require("schema-companion.utils")
-
----@param schemas table
----@return schema_companion.EnrichedSchema[]
-local function parse_schemas(schemas)
-  return vim.tbl_map(function(schema)
-    return {
-      uri = schema.url,
-      name = schema.name,
-      description = schema.description,
-    }
-  end, schemas)
-end
-
-function M:on_setup_client(config)
-  return vim.tbl_deep_extend(
-    "force",
-    {},
-    config,
-    ---@type vim.lsp.ClientConfig
-    {
-
-      on_attach = utils.add_hook_after(config.on_attach, function(client, bufnr)
-        self:set_client(client)
-
-        require("schema-companion.context").setup(bufnr, self)
-
-        require("schema-companion.lsp").on_store_initialized(client.id, self)
-      end),
-    }
-  )
-end
-
+---@param bufnr number
+---@param schemas schema_companion.Schema[]
+---@return boolean
 function M:on_update_schemas(bufnr, schemas)
-  local client = self:get_client()
-  local bufuri = vim.uri.from_buf(bufnr)
-
-  local override = vim.tbl_map(function(schema)
-    return {
-      fileMatch = { bufuri },
-      uri = schema.uri,
-    }
-  end, schemas)
-
-  log.debug("set new override: file=%s schemas=%s adapter=%s", bufuri, override, M.name)
-
-  ---@diagnostic disable-next-line: param-type-mismatch
-  client:notify("json/schemaAssociations", { override })
-  ---@diagnostic disable-next-line: param-type-mismatch
-  client:notify("json/schemaContent", {
-    vim.tbl_map(function(schema)
-      return schema.uri
-    end, override),
-  })
-
-  log.debug("notified client of configuration changes: file=%s adapter=%s client_id=%d schemas=%s", bufuri, M.name, client.id, override)
-end
-
-function M:get_schemas_from_lsp()
-  local client = self:get_client()
-
-  local schemas = vim.tbl_get(client, "settings", "json", "schemas")
-  schemas = parse_schemas(schemas)
-
-  log.debug("get schemas from lsp: adapter_name=%s client_id=%d #schemas=%d", self.name, client.id, #schemas)
-
-  return schemas
-end
-
-function M:match_schema_from_lsp(bufnr)
-  local client = self:get_client()
-  local bufuri = vim.uri.from_buf(bufnr)
-
-  local res = require("schema-companion.lsp").request_sync(client, "json/languageStatus", bufuri) or {}
-  local schemas = res.schemas or {}
-
-  local current_schemas = {}
-  if vim.tbl_get(client, "settings", "json", "schemas") then
-    ---@diagnostic disable-next-line: undefined-field
-    current_schemas = client.settings.json.schemas
+  local entries = {}
+  -- The JSON service compares globs to decoded URIs, keeping query and fragment delimiters encoded.
+  local uri = vim.uri.decode(vim.uri.from_buf(bufnr)):gsub("#", "%%23"):gsub("%?", "%%3F")
+  local pattern = uri:gsub("([%[%]{}*\\])", function(char)
+    return ("\\x%02x"):format(char:byte())
+  end)
+  for _, schema in ipairs(schemas) do
+    table.insert(entries, { fileMatch = { pattern }, uri = schema.uri })
   end
 
-  schemas = vim.tbl_filter(function(schema)
-    return vim.list_contains(schemas, schema.url)
-  end, current_schemas)
+  self.overrides[bufnr] = #entries > 0 and entries or nil
+  -- The server replaces its entire association list on every notification.
+  return self:get_client():notify("json/schemaAssociations", { vim.iter(vim.tbl_values(self.overrides)):flatten():totable() })
+end
 
-  schemas = parse_schemas(schemas)
+---@param bufnr number
+function M:release(bufnr)
+  if self.overrides[bufnr] then
+    self:on_update_schemas(bufnr, {})
+  end
+end
 
-  log.debug("match schemas from lsp: adapter_name=%s client_id=%d #schemas=%d", self.name, client.id, #schemas)
+---@return schema_companion.Schema[]
+function M:get_schemas_from_lsp()
+  local schemas = {}
+  for _, schema in ipairs(vim.tbl_get(self:get_client().settings, "json", "schemas") or {}) do
+    if schema.url then
+      table.insert(schemas, { uri = schema.url, name = schema.name, description = schema.description })
+    end
+  end
 
   return schemas
 end
 
+---@param bufnr number
+---@param callback? fun(schemas: schema_companion.Schema[])
+---@return schema_companion.Schema[]?
+function M:match_schema_from_lsp(bufnr, callback)
+  local configured = {}
+  for _, schema in ipairs(self:get_schemas_from_lsp()) do
+    configured[schema.uri] = schema
+  end
+
+  return lsp.status(self:get_client(), "json/languageStatus", { vim.uri.from_buf(bufnr) }, bufnr, function(response)
+    return vim.tbl_map(function(uri)
+      return configured[uri] or { uri = uri }
+    end, response.schemas or {})
+  end, callback)
+end
+
+M.observe = lsp.observe
 M.setup = require("schema-companion.adapters.metatable").new(M)
 
 return M

@@ -1,4 +1,5 @@
 std = "vim"
+exclude = ["deps/**"]
 
 [lints]
 mixed_table = "allow"

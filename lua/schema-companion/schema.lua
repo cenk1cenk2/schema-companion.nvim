@@ -1,6 +1,6 @@
 local M = {}
 
-local log = require("schema-companion.log")
+local lsp_source = require("schema-companion.sources.lsp")
 
 --- Check if the given schema is valid.
 ---@param schema schema_companion.Schema
@@ -33,8 +33,53 @@ function M.set_schemas(schemas)
     assert(schema.bufnr, "Schema is missing 'bufnr' field")
     assert(schema.client_id, "Schema is missing 'client_id' field")
 
-    require("schema-companion.context").set_schemas(schema.bufnr, schema.client_id, { schema })
+    local selection = vim.deepcopy(schema)
+    selection._document, selection._count = nil, nil
+    require("schema-companion.context").set_schemas(schema.bufnr, schema.client_id, { selection })
   end
+end
+
+---@param bufnr number
+---@param client_id number
+---@param ctx schema_companion.Context
+---@return schema_companion.Schema[]
+function M.match_client(bufnr, client_id, ctx)
+  local context = require("schema-companion.context")
+  local matches, observed = {}, {}
+  for _, source in ipairs(ctx.adapter:get_sources()) do
+    if source.match then
+      local items = source:match(ctx, bufnr)
+      if source == lsp_source then
+        observed = items
+      else
+        vim.list_extend(matches, items or {})
+      end
+    end
+  end
+
+  if context.read(bufnr, client_id) ~= ctx then
+    return {}
+  end
+
+  if #matches > 0 then
+    return context.set_schemas(bufnr, client_id, matches)
+  end
+
+  if not observed then
+    return ctx.schemas
+  end
+  if ctx.adapter.release and ctx.adapter.overrides and ctx.adapter.overrides[bufnr] then
+    return context.set_schemas(bufnr, client_id, {})
+  end
+  if ctx.adapter.persistent and ctx.schemas[1] and ctx.schemas[1].uri and not vim.list_contains(ctx.adapter:get_sources(), lsp_source) then
+    return ctx.schemas
+  end
+  ctx.pending = nil
+  ctx.schemas = observed
+  ctx.observed = nil
+  ctx._discovered = true
+
+  return observed
 end
 
 --- Matches a schema to the given buffer.
@@ -48,23 +93,7 @@ function M.match(bufnr)
 
   local all = {}
   for client_id, ctx in pairs(ctxs) do
-    local schemas = {}
-
-    for _, source in pairs(ctx.adapter:get_sources()) do
-      if type(source.match) == "function" then
-        local matches = source:match(ctx, bufnr)
-
-        schemas = vim.list_extend(schemas, matches)
-        if #matches > 0 then
-          log.debug("schema matched: bufnr=%d client_id=%d adapter_name=%s #matches=%d", bufnr, client_id, ctx.adapter.name, #matches)
-        else
-          log.debug("no schema matches: bufnr=%d client_id=%d adapter_name=%s", bufnr, client_id, ctx.adapter.name)
-        end
-      end
-    end
-
-    context.set_schemas(bufnr, client_id, schemas)
-    all = vim.list_extend(all, schemas)
+    vim.list_extend(all, M.enrich_schemas(M.match_client(bufnr, client_id, ctx)))
   end
 
   return all
@@ -108,15 +137,15 @@ end
 
 ---
 ---@param schemas schema_companion.Schema[]
----@param bufnr number
----@param client_id number
+---@param bufnr? number
+---@param client_id? number
 ---@return schema_companion.EnrichedSchema[]
 function M.enrich_schemas(schemas, bufnr, client_id)
   return vim.tbl_map(function(schema)
-    schema.client_id = client_id
-    schema.bufnr = bufnr
+    local item = vim.tbl_extend("force", schema, { client_id = client_id, bufnr = bufnr })
+    item._document, item._count = nil, nil
 
-    return schema
+    return item
   end, schemas)
 end
 
@@ -125,9 +154,12 @@ end
 function M.get_current_schemas(bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
 
-  local schemas = M.get_matching_schemas(bufnr)
+  local schemas = {}
+  for _, ctx in pairs(require("schema-companion.context").read_buffer_context(bufnr)) do
+    vim.list_extend(schemas, ctx.observed or ctx.schemas)
+  end
 
-  if schemas == nil or #schemas == 0 then
+  if #schemas == 0 then
     return nil
   end
 
@@ -135,7 +167,7 @@ function M.get_current_schemas(bufnr)
 
   return ("%s%s%s"):format(
     first.name or first.description or first.uri,
-    first.source and (" (%s)"):format(first.source),
+    first.source and (" (%s)"):format(first.source) or "",
     #schemas > 1 and (" (and +%d)"):format(#schemas - 1) or ""
   )
 end

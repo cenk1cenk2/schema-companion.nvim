@@ -23,10 +23,14 @@ end
 ---@param schemas schema_companion.Schema[]
 ---@return schema_companion.Source
 function M.setup(schemas)
-  setmetatable(M, {})
-  M.config = enrich_schemas(schemas)
+  local config = enrich_schemas(vim.deepcopy(schemas))
+  for _, schema in ipairs(config) do
+    if schema.uri and vim.fn.isabsolutepath(schema.uri) == 1 and not schema.uri:match("^%a[%w+.-]*://") then
+      schema.uri = vim.uri.from_fname(schema.uri)
+    end
+  end
 
-  return M
+  return vim.tbl_extend("force", M, { config = config })
 end
 
 function M:get_schemas()

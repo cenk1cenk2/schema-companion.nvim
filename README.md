@@ -9,6 +9,7 @@
 
 - Works and intended to work with multiple language servers. Adapter based system, where you can define different configurations per language server.
 - Can match multiple schemas at the same time, where the user can narrow down between the candidates.
+  - Kubernetes and Backstage match each document separately. For multi-document YAML, the plugin caches a `schemaSequence` with one slot per document. Unmatched documents get an empty schema. After reordering documents, run `match()` again. A manual selection applies to the whole file.
 - Supports arbitrary matchers to detect schema based on content.
   - Kubernetes resources can be matched utilizing the repository [yannh/kubernetes-json-schema](https://github.com/yannh/kubernetes-json-schema). ![kubernetes](./media/kubernetes.png)
   - Kubernetes CRD definitions can be matched utilizing the repository [datreeio/CRDs-catalog](https://github.com/datreeio/crds-catalog). ![kubernetes-crd](./media/kubernetes-crd.png)
@@ -82,6 +83,8 @@ return require("schema-companion").setup_client(
 
 ##### Helm Language Server
 
+Helm buffers diagnostics by default. Set `showDiagnosticsDirectly` to see changes immediately when switching schemas, even when the number of errors stays the same.
+
 ```lua
 -- your LSP file: ./after/lsp/helm_ls.lua
 return require("schema-companion").setup_client(
@@ -92,7 +95,7 @@ return require("schema-companion").setup_client(
     },
   }),
   {
-    --- your language server configuration
+    settings = { ["helm-ls"] = { yamlls = { showDiagnosticsDirectly = true } } },
   }
 )
 ```
@@ -113,6 +116,23 @@ return require("schema-companion").setup_client(
   }
 )
 ```
+
+##### LemMinX (XML)
+
+```lua
+-- your LSP file: ./after/lsp/lemminx.lua
+local companion = require("schema-companion")
+
+return companion.setup_client(companion.adapters.lemminx.setup({
+  sources = {
+    companion.sources.lsp.setup(),
+    companion.sources.schemas.setup({ { name = "Invoice", uri = "/path/to/invoice.xsd" } }),
+    companion.sources.none.setup(),
+  },
+}))
+```
+
+LemMinX lists configured `xml.fileAssociations` entries. Selecting an XSD puts an exact file rule before configured globs. For validation, this can override `xsi:noNamespaceSchemaLocation`. The statusline shows the selection, not a server-confirmed grammar. Helm also reports selections and lists configured schemas from `helm-ls.yamlls.config.schemas`.
 
 ##### Taplo
 
@@ -178,6 +198,7 @@ Available adapters for the plugin is as follows.
 - `require("schema-companion").adapters.yamlls.setup()`
 - `require("schema-companion").adapters.helmls.setup()`
 - `require("schema-companion").adapters.jsonls.setup()`
+- `require("schema-companion").adapters.lemminx.setup()`
 - `require("schema-companion").adapters.taplo.setup()`
 - `require("schema-companion").adapters.tombi.setup()`
 
@@ -239,9 +260,22 @@ sources = {
 },
 ```
 
+##### Helm values, Cloud-init and Backstage
+
+```lua
+local matchers = require("schema-companion").sources.matchers
+local sources = {
+  matchers.helm_values.setup(),
+  matchers.cloud_init.setup(),
+  matchers.backstage.setup({ version = "latest" }),
+}
+```
+
+On `yamlls`, `helm_values` looks for a readable `values.schema.json` next to the nearest `Chart.yaml` for `values.yaml`. It stops at a subchart even if that chart has no schema. Cloud-init recognizes a first-line `#cloud-config`. Backstage uses `apiVersion` and `kind` from the same document.
+
 #### None
 
-None source provides a way to reset the current schema to `none`.
+None removes the plugin's association for this file. Server defaults, configured globs and inline declarations can still apply. Taplo and Tombi cannot remove an association through their current APIs. Select another schema or restart the client to clear it.
 
 ```lua
 sources = {
@@ -265,7 +299,7 @@ require("schema-companion").select_schema()
 If there are multiple matches for the buffer, you can select the schema manually from the ones that matches.
 
 ```lua
-require("schema-companion").select_from_matching_schema()
+require("schema-companion").select_matching_schema()
 ```
 
 ### Current Schema
