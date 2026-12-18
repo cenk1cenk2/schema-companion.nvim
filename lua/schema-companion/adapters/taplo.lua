@@ -39,7 +39,7 @@ end
 
 function M:on_update_schemas(bufnr, schemas)
   local client = self:get_client()
-  local bufuri = vim.uri_from_bufnr(bufnr)
+  local bufuri = vim.uri.from_buf(bufnr)
 
   local override = vim.tbl_map(function(schema)
     return {
@@ -61,7 +61,7 @@ end
 
 function M:get_schemas_from_lsp(bufnr)
   local client = self:get_client()
-  local bufuri = vim.uri_from_bufnr(bufnr)
+  local bufuri = vim.uri.from_buf(bufnr)
 
   local schemas = require("schema-companion.lsp").request_sync(client, "taplo/listSchemas", { ["documentUri"] = bufuri }) or {}
   schemas = schemas.schemas
@@ -76,7 +76,7 @@ end
 function M:match_schema_from_lsp(bufnr)
   local client = self:get_client()
 
-  local schemas = require("schema-companion.lsp").request_sync(client, "taplo/associatedSchema", { ["documentUri"] = vim.uri_from_bufnr(bufnr) }, bufnr) or {}
+  local schemas = require("schema-companion.lsp").request_sync(client, "taplo/associatedSchema", { ["documentUri"] = vim.uri.from_buf(bufnr) }, bufnr) or {}
 
   schemas = { schemas.schema }
   schemas = parse_schemas(schemas)
