@@ -54,6 +54,10 @@ function M:match(_, bufnr)
 
   local current = {}
   for _, line in pairs(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)) do
+    if line:find("^%-%-%-") then
+      current = {}
+    end
+
     local _, _, group, version = line:find([[^apiVersion:%s*["']?([^%s"'/]*)/?([^%s"']*)]])
     local _, _, kind = line:find([[^kind:%s*["']?([^%s"'/]*)]])
 
