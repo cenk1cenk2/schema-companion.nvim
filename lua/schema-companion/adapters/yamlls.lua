@@ -45,7 +45,7 @@ function M:on_setup_client(config)
 end
 
 function M:on_update_schemas(bufnr, schemas)
-  local bufuri = vim.uri_from_bufnr(bufnr)
+  local bufuri = vim.uri.from_buf(bufnr)
   local client = self:get_client()
 
   local override = {}
@@ -88,7 +88,7 @@ end
 function M:match_schema_from_lsp(bufnr)
   local client = self:get_client()
 
-  local schemas = require("schema-companion.lsp").request_sync(client, "yaml/get/jsonSchema", { vim.uri_from_bufnr(bufnr) }, bufnr) or {}
+  local schemas = require("schema-companion.lsp").request_sync(client, "yaml/get/jsonSchema", { vim.uri.from_buf(bufnr) }, bufnr) or {}
 
   log.debug("match schemas from lsp: adapter_name=%s client_id=%d #schemas=%d", self.name, client.id, #schemas)
 

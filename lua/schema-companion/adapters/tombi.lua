@@ -39,7 +39,7 @@ end
 
 function M:on_update_schemas(bufnr, schemas)
   local client = self:get_client()
-  local bufuri = vim.uri_from_bufnr(bufnr)
+  local bufuri = vim.uri.from_buf(bufnr)
 
   for _, schema in ipairs(schemas) do
     local params = {
@@ -71,7 +71,7 @@ end
 function M:match_schema_from_lsp(bufnr)
   local client = self:get_client()
 
-  local response = require("schema-companion.lsp").request_sync(client, "tombi/getStatus", { uri = vim.uri_from_bufnr(bufnr) }, bufnr) or {}
+  local response = require("schema-companion.lsp").request_sync(client, "tombi/getStatus", { uri = vim.uri.from_buf(bufnr) }, bufnr) or {}
 
   local schemas = {}
   if response.schema then

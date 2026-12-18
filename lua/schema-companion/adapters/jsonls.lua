@@ -39,7 +39,7 @@ end
 
 function M:on_update_schemas(bufnr, schemas)
   local client = self:get_client()
-  local bufuri = vim.uri_from_bufnr(bufnr)
+  local bufuri = vim.uri.from_buf(bufnr)
 
   local override = vim.tbl_map(function(schema)
     return {
@@ -75,7 +75,7 @@ end
 
 function M:match_schema_from_lsp(bufnr)
   local client = self:get_client()
-  local bufuri = vim.uri_from_bufnr(bufnr)
+  local bufuri = vim.uri.from_buf(bufnr)
 
   local res = require("schema-companion.lsp").request_sync(client, "json/languageStatus", bufuri) or {}
   local schemas = res.schemas or {}
